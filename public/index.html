@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>美股科技股雷达</title>
-    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/styles.css?v=13" />
   </head>
   <body>
     <div class="shell">
@@ -12,6 +12,7 @@
         <div>
           <p class="eyebrow">美股科技股雷达</p>
           <h1>实时观察、持仓分析、候选股筛选与买入策略</h1>
+          <span class="app-version">策略版本 v13 · 趋势/阻力/支撑优先</span>
         </div>
         <div class="status">
           <span id="marketClock">--:--:--</span>
@@ -123,24 +124,39 @@
             <div class="panel-head">
               <div>
                 <h2>我的持仓分析</h2>
-                <span class="subtle">格式：股票代码, 股数, 成本价。成本价可留空，每行一只股票。</span>
+                <span class="subtle">每日结论优先，价位和技术证据按需展开。</span>
               </div>
-              <button id="saveHoldings" class="primary small">保存并分析</button>
             </div>
-            <textarea id="holdingsInput" class="holdings-input" spellcheck="false"></textarea>
-            <div class="panel-head compact-head">
-              <div>
-                <h2>视野区间</h2>
-                <span class="subtle">可填视频里提到的价格区间：代码, 支撑低-支撑高, 阻力低-阻力高, 备注。</span>
+            <details class="portfolio-settings">
+              <summary>编辑持仓与参考区间</summary>
+              <div class="settings-grid">
+                <div class="settings-block">
+                  <div class="settings-head">
+                    <div>
+                      <strong>持仓</strong>
+                      <span>代码, 股数, 成本价，每行一只。</span>
+                    </div>
+                    <button id="saveHoldings" class="primary small">保存并分析</button>
+                  </div>
+                  <textarea id="holdingsInput" class="holdings-input" spellcheck="false"></textarea>
+                </div>
+                <div class="settings-block">
+                  <div class="settings-head">
+                    <div>
+                      <strong>外部参考区间</strong>
+                      <span>代码, 支撑区间, 阻力区间, 备注。</span>
+                    </div>
+                    <button id="saveExternalRanges" class="primary small">保存区间</button>
+                  </div>
+                  <textarea id="externalRangesInput" class="holdings-input ranges-input" spellcheck="false"></textarea>
+                </div>
               </div>
-              <button id="saveExternalRanges" class="primary small">保存区间</button>
-            </div>
-            <textarea id="externalRangesInput" class="holdings-input ranges-input" spellcheck="false"></textarea>
+            </details>
             <div id="holdingsOutput" class="holdings-grid"></div>
           </section>
         </section>
       </main>
     </div>
-    <script src="/app.js"></script>
+    <script src="/app.js?v=13"></script>
   </body>
 </html>

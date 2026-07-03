@@ -65,6 +65,18 @@ h1 {
   margin-bottom: 0;
 }
 
+.app-version {
+  background: #eaf7f1;
+  border: 1px solid #b7e4d1;
+  border-radius: 999px;
+  color: var(--green);
+  display: inline-flex;
+  font-size: 12px;
+  font-weight: 800;
+  margin-top: 10px;
+  padding: 6px 10px;
+}
+
 h2 {
   font-size: 16px;
   margin-bottom: 0;
