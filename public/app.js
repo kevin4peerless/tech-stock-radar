@@ -35,6 +35,10 @@ const CONFIRMED_COSTS = {
   AMD: 10
 };
 
+const KNOWN_PROFIT_PROFILES = {
+  ALAB: 100
+};
+
 const MODE_LABELS = {
   balanced: "均衡评分",
   momentum: "动量评分",
@@ -881,8 +885,14 @@ function buildTradeDecision({ q, hasCost, gainPct, weight, plan, volume, bottom,
     const veryLargeProfit = gainPct >= 80;
     const belowMa20 = ma20 && q.price < ma20 * 0.985;
     const belowMa20Deep = ma20 && q.price < ma20 * 0.94;
+    const belowMa60 = ma60 && q.price < ma60;
     const sharpDrop = q.dayChangePct <= -4;
-    const sectorOrMarketWeak = market.isWeak || (trendClass === "down" && q.dayChangePct < 0);
+    const ma60BreakConfirmed =
+      belowMa60 &&
+      (q.price < ma60 * 0.985 || sharpDrop || (trendClass === "down" && volume.className !== "cool"));
+    const pressureAfterMa20Break =
+      belowMa20 &&
+      (market.isWeak || trendClass === "down" || sharpDrop || volume.className === "hot");
     const supportPriceText = externalSupportText || (support ? "$" + fmtPrice(support.price) : plan.riskLine);
     const reboundPressureText = ma20
       ? `$${fmtPrice(ma20)} 附近 MA20`
@@ -892,69 +902,99 @@ function buildTradeDecision({ q, hasCost, gainPct, weight, plan, volume, bottom,
       : nextSupport
         ? "$" + fmtPrice(nextSupport.price)
         : plan.stopLoss;
+    const nearSupport = support && q.price <= support.price * 1.04;
+    const majorDamage = veryLargeProfit && (supportBroken || (belowMa20Deep && sharpDrop && nearSupport));
+    const trendSoft =
+      veryLargeProfit &&
+      (pressureAfterMa20Break || (sharpDrop && volume.className === "hot") || (belowMa20 && q.dayChangePct < 0));
 
-    if (veryLargeProfit && (supportBroken || clearSellSignal || (belowMa20Deep && sharpDrop))) {
-      return {
-        type: "profit",
-        title: "高盈利股：先保护利润",
-        primary: "先卖 20%-30%",
-        method: `已获利较多，但价格跌破短线趋势并接近/跌破支撑。先卖 20%-30% 锁利润，不需要一次性清仓。`,
-        trigger: `若继续跌破 ${supportPriceText}，再卖 20%-30%；若回到 ${reboundPressureText} 但站不上，也可以再减一笔。`,
-        avoid: `避免利润股从大赚变成被动扛单；除非重新站回 ${reboundPressureText}，否则先把风险降下来。`
-      };
-    }
-
-    if (veryLargeProfit && (belowMa20 || sharpDrop || sectorOrMarketWeak)) {
-      return {
-        type: "profit",
-        title: "高盈利股：分批止盈",
-        primary: "先卖 10%-20%",
-        method: `已有大幅盈利，且短线趋势转弱或板块承压。先卖 10%-20% 保护利润，保留核心仓位继续观察。`,
-        trigger: `跌破 ${supportPriceText} 后升级为再卖 20%-30%；反弹到 ${reboundPressureText} 站不上，再卖 10%-20%；若回到其上方，则暂停卖出。`,
-        avoid: `避免全部卖飞，也避免完全不动。中期只要没有跌破 ${longSupportText}，仍可保留核心仓。`
-      };
-    }
-
-    if (market.isStrong && trendIsHealthy && !nearResistance && !clearSellSignal) {
+    if (market.isStrong && trendIsHealthy && !nearResistance && !supportBroken && !longTrendWeak) {
       return {
         type: "profit",
         title: "盈利股：趋势优先持有",
         primary: "继续持有，等待明确信号",
-        method: `大盘偏强且个股趋势未破坏，即使仓位较重，也不急于卖。先看上方阻力 ${externalResistanceText || (resistance ? "$" + fmtPrice(resistance.price) : plan.takeProfit1)}。`,
-        trigger: `只有接近阻力位并出现缩量滞涨、长上影、放量转跌，或跌破支撑 ${externalSupportText || (support ? "$" + fmtPrice(support.price) : plan.riskLine)} 时，才启动阶段卖出。`,
-        avoid: "避免仅因为盈利多或仓位重就提前卖出强趋势股票。"
+        method: `大盘偏强、个股趋势未破坏，且还没有到关键阻力位。即使盈利很多或仓位较重，也不因为“赚得多”就机械卖出。`,
+        trigger: `先看上方阻力 ${externalResistanceText || (resistance ? "$" + fmtPrice(resistance.price) : plan.takeProfit1)}；只有接近阻力后缩量滞涨、长上影、放量转跌，或跌破支撑 ${supportPriceText}，才开始阶段卖出。`,
+        avoid: "避免提前卖掉仍处在强趋势里的核心仓位。"
       };
     }
+
     if (market.isStrong && trendIsHealthy && brokeResistance) {
       return {
         type: "profit",
         title: "盈利股：突破阻力",
         primary: "继续持有，看下一阻力",
-        method: `已放量突破阻力 ${externalResistanceText || (resistance ? "$" + fmtPrice(resistance.price) : "区域")}，不急于卖出，下一观察位是 ${nextResistance ? "$" + fmtPrice(nextResistance.price) : "更高阻力区"}。`,
-        trigger: `若跌回突破位下方，或在下一阻力位出现滞涨，再考虑阶段卖出。`,
-        avoid: "避免突破刚发生就机械止盈。"
+        method: `已放量突破阻力 ${externalResistanceText || (resistance ? "$" + fmtPrice(resistance.price) : "区域")}，说明买盘仍在推进，不急于止盈。`,
+        trigger: `下一观察位是 ${nextResistance ? "$" + fmtPrice(nextResistance.price) : "更高阻力区"}；若跌回突破位下方，或在下一阻力位出现缩量滞涨/放量转跌，再考虑阶段卖出。`,
+        avoid: "避免突破刚发生就机械卖出。"
       };
     }
+
     if (market.isStrong && trendIsHealthy && nearResistance && !stagnationAtResistance) {
       return {
         type: "profit",
         title: "盈利股：接近压力观察",
         primary: "继续持有，暂不主动卖",
-        method: `已接近阻力 ${externalResistanceText || (resistance ? "$" + fmtPrice(resistance.price) : plan.takeProfit1)}，但大盘和趋势仍健康。先观察是否放量突破。`,
-        trigger: `只有在阻力位附近缩量滞涨、长上影或放量转跌，才考虑卖 10%-20%；若放量突破，则继续看下一阻力。`,
+        method: `价格接近阻力 ${externalResistanceText || (resistance ? "$" + fmtPrice(resistance.price) : plan.takeProfit1)}，但大盘和个股趋势仍健康，目前还不是止盈信号。`,
+        trigger: `若在阻力位附近缩量滞涨、长上影或放量转跌，再卖 10%-15%；若放量突破，则继续看下一阻力。`,
         avoid: "避免在趋势仍向上时机械减仓。"
       };
     }
+
+    if (veryLargeProfit && stagnationAtResistance) {
+      return {
+        type: "profit",
+        title: "高盈利股：阻力位小幅止盈",
+        primary: "卖 10%-15%",
+        method: `已获利较多，并且价格靠近阻力 ${externalResistanceText || (resistance ? "$" + fmtPrice(resistance.price) : plan.takeProfit1)} 后出现滞涨。趋势尚未完全破坏，所以只锁定一小部分利润。`,
+        trigger: `若放量突破阻力，暂停卖出继续持有；若跌破 ${supportPriceText}，再升级为卖 20%-30%。`,
+        avoid: "避免一到阻力就全部卖掉，也避免阻力位明显走弱时完全不处理。"
+      };
+    }
+
+    if (veryLargeProfit && ma60BreakConfirmed) {
+      return {
+        type: "profit",
+        title: "高盈利股：中期趋势破坏",
+        primary: "大幅降仓，只留核心仓",
+        method: `价格跌破 ${longSupportText}，说明 60 日趋势支撑失守。对已翻倍盈利股，重点从进攻切换到保护利润。`,
+        trigger: `可分批卖出 40%-60%，只保留愿意长期持有的核心仓；重新站回 ${longSupportText} 并放量修复前，不主动加回。`,
+        avoid: "避免把大盈利仓位拖成被动防守。"
+      };
+    }
+
+    if (majorDamage) {
+      return {
+        type: "profit",
+        title: "高盈利股：先保护利润",
+        primary: "先卖 20%-30%",
+        method: `已获利较多，同时跌破/贴近关键支撑，或大跌后明显跌离 MA20。这里不是因为盈利多而卖，而是因为趋势和支撑已经给出风险信号。`,
+        trigger: `若继续跌破 ${supportPriceText}，再卖 20%-30%；若反弹到 ${reboundPressureText} 站不上，也可以再减一笔。`,
+        avoid: `避免利润股从大赚变成被动扛单；除非重新站回 ${reboundPressureText}，否则先把风险降下来。`
+      };
+    }
+
+    if (trendSoft) {
+      return {
+        type: "profit",
+        title: "高盈利股：分批止盈",
+        primary: "先卖 10%-20%",
+        method: `已有大幅盈利，并且出现跌破 MA20、单日急跌，或大盘/板块转弱。趋势没有坏到必须重砍，所以先小幅保护利润。`,
+        trigger: `跌破 ${supportPriceText} 后升级为再卖 20%-30%；反弹到 ${reboundPressureText} 站不上，再卖 10%-20%；若回到其上方，则暂停卖出。`,
+        avoid: `避免全部卖飞，也避免完全不动。中期只要没有跌破 ${longSupportText}，仍可保留核心仓。`
+      };
+    }
+
     return {
       type: "profit",
       title: "盈利股：以保护利润为主",
       primary: clearSellSignal || heavy ? "按价位分批处理" : "继续持有",
       method: heavy
-        ? `仓位较重不等于立刻卖。若接近阻力 ${externalResistanceText || (resistance ? "$" + fmtPrice(resistance.price) : plan.takeProfit1)} 后滞涨，先卖 15%-25%；若跌破支撑 ${externalSupportText || (support ? "$" + fmtPrice(support.price) : plan.riskLine)} 再处理第二笔。`
+        ? `仓位较重不等于立刻卖。若接近阻力 ${externalResistanceText || (resistance ? "$" + fmtPrice(resistance.price) : plan.takeProfit1)} 后滞涨，先卖 10%-15%；若跌破支撑 ${supportPriceText} 再处理第二笔。`
         : `趋势未破坏时继续持有；接近阻力先看是否放量突破，只有滞涨或跌破支撑才考虑阶段卖出。`,
       trigger:
         volume.className === "hot" && trendClass === "down"
-          ? `若放量下跌且跌破 ${externalSupportText || (support ? "$" + fmtPrice(support.price) : plan.riskLine)}，可从分批卖出升级为快速降仓。`
+          ? `若放量下跌且跌破 ${supportPriceText}，可从分批卖出升级为快速降仓。`
           : `只要大盘不弱、个股趋势不坏且没有在阻力位滞涨，不需要卖；跌破 ${plan.riskLine} 后把 ${plan.stopLoss} 当作硬风险线。`,
       avoid: "避免盈利股因为一天波动全部卖飞；也避免盈利变亏损。"
     };
@@ -1036,14 +1076,17 @@ function renderHoldings() {
   const cards = enriched
     .map((holding) => {
       const { q, price, marketValue } = holding;
-      const hasCost = Number.isFinite(holding.cost);
-      const costValue = hasCost ? holding.cost * holding.shares : 0;
-      const pnl = hasCost ? marketValue - costValue : null;
-      const gainPct = hasCost && costValue ? (pnl / costValue) * 100 : 0;
-      const score = q ? scoreQuote(q, mode) : 0;
-      const [title, message] = holdingTone(q, gainPct, score);
-      const weight = totalValue ? (marketValue / totalValue) * 100 : 0;
-      const plan = tradingPlan(q, weight, gainPct, hasCost);
+    const hasCost = Number.isFinite(holding.cost);
+    const costValue = hasCost ? holding.cost * holding.shares : 0;
+    const pnl = hasCost ? marketValue - costValue : null;
+    const gainPct = hasCost && costValue ? (pnl / costValue) * 100 : 0;
+    const knownGainPct = KNOWN_PROFIT_PROFILES[holding.symbol];
+    const strategyHasCost = hasCost || Number.isFinite(knownGainPct);
+    const strategyGainPct = hasCost ? gainPct : Number.isFinite(knownGainPct) ? knownGainPct : 0;
+    const score = q ? scoreQuote(q, mode) : 0;
+    const [title, message] = holdingTone(q, strategyGainPct, score);
+    const weight = totalValue ? (marketValue / totalValue) * 100 : 0;
+    const plan = tradingPlan(q, weight, strategyGainPct, strategyHasCost);
       const volume = volumeStatus(q);
       const [forecast, forecastText, trendClass] = trendForecast(q, score, volume);
       const external = state.externalRanges[holding.symbol];
@@ -1054,7 +1097,18 @@ function renderHoldings() {
         reasons: ["正在读取近一个月日线。"],
         action: "稍后自动更新。"
       };
-      const decision = buildTradeDecision({ q, hasCost, gainPct, weight, plan, volume, bottom, trendClass, market, external });
+    const decision = buildTradeDecision({
+      q,
+      hasCost: strategyHasCost,
+      gainPct: strategyGainPct,
+      weight,
+      plan,
+      volume,
+      bottom,
+      trendClass,
+      market,
+      external
+    });
       actionStats[decision.type] += 1;
       const maText = [
         bottom.ma20 ? `MA20 $${fmtPrice(bottom.ma20)}` : null,
@@ -1105,7 +1159,7 @@ function renderHoldings() {
               <span class="trend-icon ${trendClass}" aria-hidden="true"></span>
               <div>
                 <strong>${holding.symbol}</strong>
-                <span class="name">${holding.shares} 股 · ${hasCost ? "成本 $" + fmtPrice(holding.cost) : "成本待补充"}</span>
+                <span class="name">${holding.shares} 股 · ${hasCost ? "成本 $" + fmtPrice(holding.cost) : Number.isFinite(knownGainPct) ? "已确认高浮盈，成本待补充" : "成本待补充"}</span>
               </div>
             </div>
             <div class="holding-price">
