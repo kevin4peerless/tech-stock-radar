@@ -21,13 +21,19 @@ const SCREENSHOT_HOLDINGS = [
   "MSFT, 184, 401.378",
   "MRVL, 247, 10",
   "ALAB, 175",
-  "NVDA, 252",
-  "AMD, 90",
+  "NVDA, 252, 10",
+  "AMD, 90, 10",
   "ISRG, 88, 441.409",
   "FTNT, 146, 77.50",
   "GOOG, 40, 72.965",
   "TSLA, 30"
 ];
+
+const CONFIRMED_COSTS = {
+  MRVL: 10,
+  NVDA: 10,
+  AMD: 10
+};
 
 const MODE_LABELS = {
   balanced: "均衡评分",
@@ -35,6 +41,20 @@ const MODE_LABELS = {
   value: "估值评分",
   risk: "风险评分"
 };
+
+function normalizeKnownHoldingCostsText(text) {
+  return text
+    .split(/\r?\n/)
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return line;
+      const parts = trimmed.split(/[\s,，]+/);
+      const symbol = (parts[0] || "").toUpperCase().replace(/[^A-Z0-9.-]/g, "");
+      if (!CONFIRMED_COSTS[symbol] || !Number.isFinite(Number(parts[1]))) return line;
+      return `${symbol}, ${Number(parts[1])}, ${CONFIRMED_COSTS[symbol]}`;
+    })
+    .join("\n");
+}
 
 const state = {
   symbols: [...DEFAULT_SYMBOLS],
@@ -368,6 +388,7 @@ function saveExternalRanges() {
 }
 
 function saveHoldings() {
+  els.holdingsInput.value = normalizeKnownHoldingCostsText(els.holdingsInput.value);
   state.holdings = parseHoldings();
   localStorage.setItem("techStockRadarHoldings", els.holdingsInput.value);
   state.symbols = [...new Set([...state.symbols, ...state.holdings.map((item) => item.symbol)])];
@@ -857,6 +878,43 @@ function buildTradeDecision({ q, hasCost, gainPct, weight, plan, volume, bottom,
 
   if (gainPct >= 18) {
     const heavy = weight >= 15;
+    const veryLargeProfit = gainPct >= 80;
+    const belowMa20 = ma20 && q.price < ma20 * 0.985;
+    const belowMa20Deep = ma20 && q.price < ma20 * 0.94;
+    const sharpDrop = q.dayChangePct <= -4;
+    const sectorOrMarketWeak = market.isWeak || (trendClass === "down" && q.dayChangePct < 0);
+    const supportPriceText = externalSupportText || (support ? "$" + fmtPrice(support.price) : plan.riskLine);
+    const reboundPressureText = ma20
+      ? `$${fmtPrice(ma20)} 附近 MA20`
+      : externalResistanceText || (resistance ? "$" + fmtPrice(resistance.price) : plan.takeProfit1);
+    const longSupportText = ma60
+      ? `$${fmtPrice(ma60)} 附近 MA60`
+      : nextSupport
+        ? "$" + fmtPrice(nextSupport.price)
+        : plan.stopLoss;
+
+    if (veryLargeProfit && (supportBroken || clearSellSignal || (belowMa20Deep && sharpDrop))) {
+      return {
+        type: "profit",
+        title: "高盈利股：先保护利润",
+        primary: "先卖 20%-30%",
+        method: `已获利较多，但价格跌破短线趋势并接近/跌破支撑。先卖 20%-30% 锁利润，不需要一次性清仓。`,
+        trigger: `若继续跌破 ${supportPriceText}，再卖 20%-30%；若回到 ${reboundPressureText} 但站不上，也可以再减一笔。`,
+        avoid: `避免利润股从大赚变成被动扛单；除非重新站回 ${reboundPressureText}，否则先把风险降下来。`
+      };
+    }
+
+    if (veryLargeProfit && (belowMa20 || sharpDrop || sectorOrMarketWeak)) {
+      return {
+        type: "profit",
+        title: "高盈利股：分批止盈",
+        primary: "先卖 10%-20%",
+        method: `已有大幅盈利，且短线趋势转弱或板块承压。先卖 10%-20% 保护利润，保留核心仓位继续观察。`,
+        trigger: `跌破 ${supportPriceText} 后升级为再卖 20%-30%；反弹到 ${reboundPressureText} 站不上，再卖 10%-20%；若回到其上方，则暂停卖出。`,
+        avoid: `避免全部卖飞，也避免完全不动。中期只要没有跌破 ${longSupportText}，仍可保留核心仓。`
+      };
+    }
+
     if (market.isStrong && trendIsHealthy && !nearResistance && !clearSellSignal) {
       return {
         type: "profit",
@@ -890,7 +948,7 @@ function buildTradeDecision({ q, hasCost, gainPct, weight, plan, volume, bottom,
     return {
       type: "profit",
       title: "盈利股：以保护利润为主",
-      primary: clearSellSignal || heavy ? "等待阻力/破位信号后处理" : "继续持有",
+      primary: clearSellSignal || heavy ? "按价位分批处理" : "继续持有",
       method: heavy
         ? `仓位较重不等于立刻卖。若接近阻力 ${externalResistanceText || (resistance ? "$" + fmtPrice(resistance.price) : plan.takeProfit1)} 后滞涨，先卖 15%-25%；若跌破支撑 ${externalSupportText || (support ? "$" + fmtPrice(support.price) : plan.riskLine)} 再处理第二笔。`
         : `趋势未破坏时继续持有；接近阻力先看是否放量突破，只有滞涨或跌破支撑才考虑阶段卖出。`,
@@ -973,6 +1031,7 @@ function renderHoldings() {
   });
   const totalValue = enriched.reduce((sum, item) => sum + item.marketValue, 0);
   let totalCost = 0;
+  const actionStats = { profit: 0, neutral: 0, loss: 0 };
 
   const cards = enriched
     .map((holding) => {
@@ -996,6 +1055,7 @@ function renderHoldings() {
         action: "稍后自动更新。"
       };
       const decision = buildTradeDecision({ q, hasCost, gainPct, weight, plan, volume, bottom, trendClass, market, external });
+      actionStats[decision.type] += 1;
       const maText = [
         bottom.ma20 ? `MA20 $${fmtPrice(bottom.ma20)}` : null,
         bottom.ma60 ? `MA60 $${fmtPrice(bottom.ma60)}` : null
@@ -1027,27 +1087,55 @@ function renderHoldings() {
       totalCost += costValue;
 
       const pnlClass = (pnl || 0) >= 0 ? "up" : "down";
+      const primarySupport = external?.support
+        ? `$${fmtPrice(external.support.low)}-${fmtPrice(external.support.high)}`
+        : bottom.support1
+          ? `$${fmtPrice(bottom.support1.price)}`
+          : plan.riskLine;
+      const primaryResistance = external?.resistance
+        ? `$${fmtPrice(external.resistance.low)}-${fmtPrice(external.resistance.high)}`
+        : bottom.resistance1
+          ? `$${fmtPrice(bottom.resistance1.price)}`
+          : plan.takeProfit1;
+      const actionIcon = decision.type === "profit" ? "↗" : decision.type === "loss" ? "!" : "→";
       return `
-        <article class="holding-card">
-          <div class="panel-head">
+        <article class="holding-card ${decision.type}">
+          <div class="holding-overview">
             <div class="holding-title">
               <span class="trend-icon ${trendClass}" aria-hidden="true"></span>
-              <strong>${holding.symbol}</strong>
-              <span class="name">${holding.shares} 股，${hasCost ? "成本 $" + fmtPrice(holding.cost) : "成本待补充"}，仓位 ${fmtNumber(weight, 1)}%</span>
+              <div>
+                <strong>${holding.symbol}</strong>
+                <span class="name">${holding.shares} 股 · ${hasCost ? "成本 $" + fmtPrice(holding.cost) : "成本待补充"}</span>
+              </div>
             </div>
-            <span class="score ${scoreClass(score)}">${q ? score : "--"}</span>
+            <div class="holding-price">
+              <strong>${price ? "$" + fmtPrice(price) : "--"}</strong>
+              <span class="${q && q.dayChangePct >= 0 ? "up" : "down"}">${q ? signedPct(q.dayChangePct) : "--"} 今日</span>
+            </div>
           </div>
-          <div class="weight-meter" aria-label="仓位占比">
-            <span style="width: ${Math.min(100, weight)}%"></span>
+          <div class="action-banner ${decision.type}">
+            <span class="action-icon" aria-hidden="true">${actionIcon}</span>
+            <div class="action-copy">
+              <span>今日策略 · ${decision.title}</span>
+              <strong>${decision.primary}</strong>
+              <p>${decision.method}</p>
+              <small>${decision.trigger}</small>
+            </div>
+            <span class="pattern-status ${bottom.className}">${bottom.label}</span>
           </div>
-          <div class="quick-action ${decision.type}">
-            <span><b>现价</b>${price ? "$" + fmtPrice(price) : "--"}</span>
-            <span><b>今日</b><em class="${q && q.dayChangePct >= 0 ? "up" : "down"}">${q ? signedPct(q.dayChangePct) : "--"}</em></span>
-            <span><b>建议</b>${decision.primary}</span>
+          <div class="key-levels">
+            <span class="support-level"><b>支撑</b><strong>${primarySupport}</strong></span>
+            <span class="resistance-level"><b>阻力</b><strong>${primaryResistance}</strong></span>
+            <span class="risk-level"><b>风险线</b><strong>${plan.riskLine}</strong></span>
           </div>
-          <p class="quick-note">${decision.method}</p>
           <details class="holding-details">
-            <summary>展开技术细节</summary>
+            <summary>详细分析</summary>
+            <div class="holding-numbers compact-numbers">
+              <span>市值 <strong>${marketValue ? "$" + fmtCompact(marketValue) : "--"}</strong></span>
+              <span>浮动盈亏 <strong class="${pnlClass}">${hasCost && marketValue ? "$" + fmtNumber(pnl, 2) : "补成本后计算"}</strong></span>
+              <span>收益率 <strong class="${pnlClass}">${hasCost && marketValue ? signedPct(gainPct) : "--"}</strong></span>
+              <span>仓位 <strong>${fmtNumber(weight, 1)}%</strong></span>
+            </div>
             <div class="signal-strip">
               <span class="signal ${trendClass}"><strong>${forecast}</strong>${forecastText}</span>
               <span class="signal ${volume.className}"><strong>${volume.label}</strong>${volume.detail}</span>
@@ -1071,12 +1159,6 @@ function renderHoldings() {
                 <span><b>触发条件</b>${decision.trigger}</span>
                 <span><b>不建议</b>${decision.avoid}</span>
               </div>
-            </div>
-            <div class="holding-numbers">
-              <span>市值 <strong>${marketValue ? "$" + fmtCompact(marketValue) : "--"}</strong></span>
-              <span>浮动盈亏 <strong class="${pnlClass}">${hasCost && marketValue ? "$" + fmtNumber(pnl, 2) : "补成本后计算"}</strong></span>
-              <span>收益率 <strong class="${pnlClass}">${hasCost && marketValue ? signedPct(gainPct) : "--"}</strong></span>
-              <span>仓位 <strong>${fmtNumber(weight, 1)}%</strong></span>
             </div>
             <div class="strategy-row">
               <strong>${title}</strong>
@@ -1103,13 +1185,83 @@ function renderHoldings() {
 
   const totalPnl = totalCost ? totalValue - totalCost : null;
   const totalPct = totalCost ? (totalPnl / totalCost) * 100 : 0;
+  const allocationColors = ["#1f6feb", "#14825c", "#d38a13", "#c64040", "#7657c7", "#2489a8", "#7b8b4b", "#b45c8e", "#52606d", "#9b6a3f"];
+  const allocations = enriched
+    .filter((item) => item.marketValue > 0)
+    .map((item) => ({
+      symbol: item.symbol,
+      value: item.marketValue,
+      weight: totalValue ? (item.marketValue / totalValue) * 100 : 0
+    }))
+    .sort((a, b) => b.weight - a.weight);
+  let allocationCursor = 0;
+  const donutStops = allocations
+    .map((item, index) => {
+      const start = allocationCursor;
+      allocationCursor += item.weight;
+      return `${allocationColors[index % allocationColors.length]} ${fmtNumber(start, 2)}% ${fmtNumber(allocationCursor, 2)}%`;
+    })
+    .join(", ");
+  const allocationLegend = allocations
+    .slice(0, 6)
+    .map(
+      (item, index) => `
+        <span class="allocation-legend-item">
+          <i style="background:${allocationColors[index % allocationColors.length]}"></i>
+          <b>${item.symbol}</b>
+          <em>${fmtNumber(item.weight, 1)}%</em>
+        </span>`
+    )
+    .join("");
+  const maxAllocationWeight = allocations[0]?.weight || 1;
+  const allocationBars = allocations
+    .map(
+      (item, index) => `
+        <div class="allocation-row">
+          <span>${item.symbol}</span>
+          <div><i style="width:${Math.max(3, (item.weight / maxAllocationWeight) * 100)}%;background:${allocationColors[index % allocationColors.length]}"></i></div>
+          <strong>${fmtNumber(item.weight, 1)}%</strong>
+        </div>`
+    )
+    .join("");
+  const actionTotal = Math.max(1, actionStats.profit + actionStats.neutral + actionStats.loss);
   els.holdingsOutput.innerHTML = `
-    <div class="holding-summary">
-      <span>组合市值 <strong>$${fmtNumber(totalValue, 2)}</strong></span>
-      <span>已填成本 <strong>${totalCost ? "$" + fmtNumber(totalCost, 2) : "待补充"}</strong></span>
-      <span>总盈亏 <strong class="${(totalPnl || 0) >= 0 ? "up" : "down"}">${totalCost ? "$" + fmtNumber(totalPnl, 2) : "--"}</strong></span>
-      <span>组合收益 <strong class="${(totalPnl || 0) >= 0 ? "up" : "down"}">${totalCost ? signedPct(totalPct) : "--"}</strong></span>
-    </div>
+    <section class="portfolio-dashboard">
+      <div class="portfolio-kpis">
+        <span class="portfolio-kpi value"><b>组合市值</b><strong>$${fmtNumber(totalValue, 2)}</strong><em>${allocations.length} 只持仓</em></span>
+        <span class="portfolio-kpi ${totalPnl >= 0 ? "gain" : "loss"}"><b>组合盈亏</b><strong>${totalCost ? "$" + fmtNumber(totalPnl, 2) : "--"}</strong><em>${totalCost ? signedPct(totalPct) : "成本待补充"}</em></span>
+        <span class="portfolio-kpi market ${market.className}"><b>市场环境</b><strong>${market.label}</strong><em>${market.detail}</em></span>
+      </div>
+      <div class="portfolio-charts">
+        <div class="chart-box allocation-donut-box">
+          <div class="chart-heading"><strong>仓位分布</strong><span>识别集中度</span></div>
+          <div class="donut-layout">
+            <div class="allocation-donut" style="background:conic-gradient(${donutStops || "#d9e0e7 0 100%"})">
+              <div><strong>${allocations[0] ? fmtNumber(allocations[0].weight, 1) + "%" : "--"}</strong><span>最大单票</span></div>
+            </div>
+            <div class="allocation-legend">${allocationLegend}</div>
+          </div>
+        </div>
+        <div class="chart-box allocation-bars-box">
+          <div class="chart-heading"><strong>持仓权重</strong><span>按市值排序</span></div>
+          <div class="allocation-bars">${allocationBars}</div>
+        </div>
+        <div class="chart-box action-chart-box">
+          <div class="chart-heading"><strong>今日策略分布</strong><span>${actionStats.loss ? actionStats.loss + " 只需重点关注" : "暂无高风险提示"}</span></div>
+          <div class="action-stack" aria-label="策略分布">
+            <i class="hold" style="width:${(actionStats.profit / actionTotal) * 100}%"></i>
+            <i class="watch" style="width:${(actionStats.neutral / actionTotal) * 100}%"></i>
+            <i class="risk" style="width:${(actionStats.loss / actionTotal) * 100}%"></i>
+          </div>
+          <div class="action-counts">
+            <span class="hold"><i></i><b>${actionStats.profit}</b> 持有/盈利管理</span>
+            <span class="watch"><i></i><b>${actionStats.neutral}</b> 观察</span>
+            <span class="risk"><i></i><b>${actionStats.loss}</b> 风险处理</span>
+          </div>
+        </div>
+      </div>
+    </section>
+    <div class="holding-section-title"><strong>个股操作卡</strong><span>颜色代表当前策略状态，点击“详细分析”查看依据</span></div>
     ${cards}
   `;
 }
@@ -1231,8 +1383,10 @@ setInterval(() => {
   els.marketClock.textContent = new Date().toLocaleTimeString();
 }, 1000);
 
-els.holdingsInput.value =
-  localStorage.getItem("techStockRadarHoldings") || SCREENSHOT_HOLDINGS.join("\n");
+els.holdingsInput.value = normalizeKnownHoldingCostsText(
+  localStorage.getItem("techStockRadarHoldings") || SCREENSHOT_HOLDINGS.join("\n")
+);
+localStorage.setItem("techStockRadarHoldings", els.holdingsInput.value);
 els.externalRangesInput.value =
   localStorage.getItem("techStockRadarExternalRanges") ||
   [
