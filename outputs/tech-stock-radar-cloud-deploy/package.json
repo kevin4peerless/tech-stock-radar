@@ -1,0 +1,12 @@
+{
+  "name": "tech-stock-radar",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local real-time dashboard for monitoring US technology stocks.",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

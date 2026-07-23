@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>美股科技股雷达</title>
-    <link rel="stylesheet" href="/styles.css?v=14" />
+    <link rel="stylesheet" href="/styles.css?v=16" />
   </head>
   <body>
     <div class="shell">
@@ -12,7 +12,7 @@
         <div>
           <p class="eyebrow">美股科技股雷达</p>
           <h1>实时观察、持仓分析、候选股筛选与买入策略</h1>
-          <span class="app-version">策略版本 v14 · 趋势/阻力/支撑优先</span>
+          <span class="app-version">策略版本 v16 · 趋势/阻力/支撑优先</span>
         </div>
         <div class="status">
           <span id="marketClock">--:--:--</span>
@@ -51,6 +51,10 @@
             </label>
           </div>
           <button id="applySymbols" class="primary">应用观察列表</button>
+          <div class="local-deploy-box">
+            <button id="deployGithub" class="secondary">推送到 GitHub</button>
+            <p id="deployStatus" class="note deploy-status">仅限本机 localhost 使用；推送后 Render 可自动部署。</p>
+          </div>
           <p class="note">报价来自本地服务器代理的公开数据源，可能延迟，仅用于研究，不构成投资建议。</p>
         </aside>
 
@@ -157,6 +161,7 @@
         </section>
       </main>
     </div>
-    <script src="/app.js?v=14"></script>
+    <script src="/app.js?v=16"></script>
+    <script src="/sync-defaults.js?v=16"></script>
   </body>
 </html>

@@ -8,6 +8,12 @@
 & 'C:\Users\Model\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe' server.js
 ```
 
+Or double-click:
+
+```text
+start-dashboard.cmd
+```
+
 Then open:
 
 ```text
@@ -41,7 +47,7 @@ AAPL, 8, 300
 
 ## Data Notes
 
-The app uses Stooq's public quote and daily history endpoints. Quotes may be delayed and are not a replacement for exchange-direct or broker data. The ranking and entry levels are educational screening heuristics, not personalized financial advice.
+The app now tries Yahoo Finance's public quote endpoint first so it can surface `preMarketPrice`, `postMarketPrice`, and `regularMarketPrice` when available. If Yahoo quote data is unavailable, it falls back to Stooq public quotes and then Yahoo Finance last-trading-day chart data. Public quote sources may still be delayed and are not a replacement for exchange-direct or broker data. The ranking and entry levels are educational screening heuristics, not personalized financial advice.
 
 ## Cloud Deploy
 
@@ -70,3 +76,18 @@ Notes:
 - The app stores your holdings in the browser's local storage, so enter/save holdings once on each device.
 - Public quote sources may delay or occasionally fail; the server falls back to recent Yahoo Finance chart data when the live quote source is unavailable.
 - Gmail report automation is separate from the dashboard URL.
+
+## GitHub Push Helper
+
+This project includes a one-click helper for the GitHub -> Render flow:
+
+- Double-click `deploy-github.cmd`, or run `powershell -ExecutionPolicy Bypass -File .\deploy-github.ps1`
+- The script will:
+  - find `git.exe`
+  - show the current changed files
+  - ask for a commit message
+  - run `git add -A`
+  - run `git commit`
+  - run `git push origin <current-branch>`
+
+Once the push succeeds, Render can auto-deploy from the connected GitHub branch.

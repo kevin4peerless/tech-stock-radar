@@ -1,6 +1,7 @@
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
+const { execFile } = require("child_process");
 
 const PORT = Number(process.env.PORT || 4173);
 const PUBLIC_DIR = path.join(__dirname, "public");
@@ -22,6 +23,27 @@ const DEFAULT_SYMBOLS = [
   "SMH"
 ];
 
+const HOLDINGS_VERSION = "2026-07-23";
+const DEFAULT_HOLDINGS = [
+  "META, 145, 607.814",
+  "MSFT, 184, 401.378",
+  "MRVL, 247, 10",
+  "ALAB, 175",
+  "NVDA, 252, 10",
+  "AMD, 90, 10",
+  "ISRG, 168, 398.839238",
+  "NFLX, 166, 67",
+  "FTNT, 146, 77.50",
+  "GOOG, 40, 72.965",
+  "TSLA, 30"
+];
+
+const DEFAULT_EXTERNAL_RANGES = [
+  "NVDA, 198-205, 218-225, 绀轰緥锛氭妸瑙嗛噹鐜悆璐㈢粡瑙嗛涓殑鍖洪棿鏇挎崲鍒拌繖閲?",
+  "MSFT, 414-420, 428-438, 绀轰緥",
+  "META, 582-600, 624-640, 绀轰緥"
+];
+
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -39,6 +61,73 @@ function sendJson(res, status, payload) {
     "cache-control": "no-store"
   });
   res.end(body);
+}
+
+function readRequestBody(req) {
+  return new Promise((resolve, reject) => {
+    let body = "";
+    req.on("data", (chunk) => {
+      body += chunk;
+      if (body.length > 1024 * 1024) {
+        reject(new Error("Request body too large"));
+      }
+    });
+    req.on("end", () => resolve(body));
+    req.on("error", reject);
+  });
+}
+
+function isLoopbackAddress(address) {
+  const normalized = String(address || "").replace(/^::ffff:/, "");
+  return normalized === "127.0.0.1" || normalized === "::1" || normalized === "1";
+}
+
+function isLocalDeployRequest(req) {
+  const host = String(req.headers.host || "").toLowerCase();
+  const hostname = host.split(":")[0];
+  return (
+    isLoopbackAddress(req.socket?.remoteAddress) &&
+    ["localhost", "127.0.0.1", "::1"].includes(hostname)
+  );
+}
+
+function runDeployGithub(commitMessage) {
+  return new Promise((resolve, reject) => {
+    const scriptPath = path.join(__dirname, "deploy-github.ps1");
+    const powershellExe = process.platform === "win32"
+      ? "powershell.exe"
+      : "pwsh";
+    const args = [
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      scriptPath,
+      "-NonInteractive"
+    ];
+
+    if (commitMessage) {
+      args.push("-Message", commitMessage);
+    }
+
+    execFile(
+      powershellExe,
+      args,
+      {
+        cwd: __dirname,
+        windowsHide: true,
+        timeout: 10 * 60 * 1000,
+        maxBuffer: 1024 * 1024
+      },
+      (error, stdout, stderr) => {
+        const output = [stdout, stderr].filter(Boolean).join("\n").trim();
+        if (error) {
+          reject(new Error(output || error.message));
+          return;
+        }
+        resolve(output || "GitHub push completed.");
+      }
+    );
+  });
 }
 
 function sendFile(res, pathname) {
@@ -122,6 +211,112 @@ function parseCsv(text) {
 function toNumber(value) {
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
+}
+
+function normalizeMarketState(value) {
+  return String(value || "").toUpperCase();
+}
+
+function isPreMarketState(value) {
+  return normalizeMarketState(value).includes("PRE");
+}
+
+function isPostMarketState(value) {
+  return normalizeMarketState(value).includes("POST");
+}
+
+function pickYahooLivePrice(quote) {
+  if (isPreMarketState(quote.marketState)) {
+    return toNumber(quote.preMarketPrice) ?? toNumber(quote.regularMarketPrice);
+  }
+
+  if (isPostMarketState(quote.marketState)) {
+    return toNumber(quote.postMarketPrice) ?? toNumber(quote.regularMarketPrice);
+  }
+
+  return toNumber(quote.regularMarketPrice) ?? toNumber(quote.postMarketPrice) ?? toNumber(quote.preMarketPrice);
+}
+
+function pickYahooChangePercent(quote) {
+  const previousClose = toNumber(quote.regularMarketPreviousClose);
+  const activePrice = pickYahooLivePrice(quote);
+
+  if (activePrice && previousClose) {
+    return ((activePrice - previousClose) / previousClose) * 100;
+  }
+
+  if (isPreMarketState(quote.marketState)) {
+    return toNumber(quote.preMarketChangePercent) ?? toNumber(quote.regularMarketChangePercent);
+  }
+
+  if (isPostMarketState(quote.marketState)) {
+    return toNumber(quote.postMarketChangePercent) ?? toNumber(quote.regularMarketChangePercent);
+  }
+
+  return toNumber(quote.regularMarketChangePercent) ?? toNumber(quote.postMarketChangePercent) ?? toNumber(quote.preMarketChangePercent);
+}
+
+function pickYahooTime(quote) {
+  if (isPreMarketState(quote.marketState)) {
+    return toNumber(quote.preMarketTime) ?? toNumber(quote.regularMarketTime);
+  }
+
+  if (isPostMarketState(quote.marketState)) {
+    return toNumber(quote.postMarketTime) ?? toNumber(quote.regularMarketTime);
+  }
+
+  return toNumber(quote.regularMarketTime) ?? toNumber(quote.postMarketTime) ?? toNumber(quote.preMarketTime);
+}
+
+function pickYahooSourceLabel(quote) {
+  if (isPreMarketState(quote.marketState) && toNumber(quote.preMarketPrice)) return "Yahoo Finance premarket quote";
+  if (isPostMarketState(quote.marketState) && toNumber(quote.postMarketPrice)) return "Yahoo Finance postmarket quote";
+  if (toNumber(quote.regularMarketPrice)) return "Yahoo Finance regular market quote";
+  if (toNumber(quote.postMarketPrice)) return "Yahoo Finance postmarket quote";
+  if (toNumber(quote.preMarketPrice)) return "Yahoo Finance premarket quote";
+  return "Yahoo Finance quote";
+}
+
+async function fetchYahooQuoteResponse(symbols) {
+  const data = await fetchYahooJson(
+    `https://query1.finance.yahoo.com/v7/finance/quote?symbols=${encodeURIComponent(symbols.join(","))}`
+  );
+  return data.quoteResponse?.result || [];
+}
+
+async function fetchYahooQuotes(symbols) {
+  const quotes = await fetchYahooQuoteResponse(symbols);
+  const bySymbol = new Map(
+    quotes.map((quote) => [
+      String(quote.symbol || "").toUpperCase(),
+      {
+        symbol: String(quote.symbol || "").toUpperCase(),
+        shortName: quote.shortName || quote.longName || String(quote.symbol || "").toUpperCase(),
+        longName: quote.longName || quote.shortName || null,
+        regularMarketPrice: toNumber(quote.regularMarketPrice),
+        regularMarketOpen: toNumber(quote.regularMarketOpen),
+        regularMarketDayHigh: toNumber(quote.regularMarketDayHigh),
+        regularMarketDayLow: toNumber(quote.regularMarketDayLow),
+        regularMarketVolume: toNumber(quote.regularMarketVolume),
+        averageDailyVolume3Month: toNumber(quote.averageDailyVolume3Month),
+        regularMarketPreviousClose: toNumber(quote.regularMarketPreviousClose),
+        regularMarketChangePercent: pickYahooChangePercent(quote),
+        regularMarketTime: pickYahooTime(quote),
+        preMarketPrice: toNumber(quote.preMarketPrice),
+        preMarketChangePercent: toNumber(quote.preMarketChangePercent),
+        preMarketTime: toNumber(quote.preMarketTime),
+        postMarketPrice: toNumber(quote.postMarketPrice),
+        postMarketChangePercent: toNumber(quote.postMarketChangePercent),
+        postMarketTime: toNumber(quote.postMarketTime),
+        marketState: quote.marketState || null,
+        quoteSourceName: pickYahooSourceLabel(quote)
+      }
+    ])
+  );
+
+  return symbols
+    .map((symbol) => bySymbol.get(symbol))
+    .filter((quote) => quote && pickYahooLivePrice(quote));
 }
 
 function stooqSymbol(symbol) {
@@ -239,12 +434,30 @@ async function fetchHistoricalCloseQuotes(symbols) {
 async function handleQuotes(req, res, url) {
   try {
     const symbols = cleanSymbols(url.searchParams.get("symbols"));
-    const result = await fetchStooqQuotes(symbols);
+    let result = [];
+
+    try {
+      result = await fetchYahooQuotes(symbols);
+    } catch {
+      result = [];
+    }
+
+    if (!result.length) {
+      result = await fetchStooqQuotes(symbols);
+    }
+
+    const source = result.some((quote) => quote.quoteSourceName?.includes("premarket"))
+      ? "Yahoo Finance premarket quote"
+      : result.some((quote) => quote.quoteSourceName?.includes("postmarket"))
+        ? "Yahoo Finance postmarket quote"
+        : result.some((quote) => quote.quoteSourceName?.includes("regular market"))
+          ? "Yahoo Finance regular market quote"
+          : result.some((quote) => quote.quoteSourceName?.includes("last trading day"))
+            ? "Yahoo Finance last trading day close"
+            : "Stooq quote endpoint";
 
     sendJson(res, 200, {
-      source: result.some((quote) => quote.quoteSourceName?.includes("last trading day"))
-        ? "Yahoo Finance last trading day close"
-        : "Stooq quote endpoint",
+      source,
       fetchedAt: new Date().toISOString(),
       symbols,
       quotes: result
@@ -324,6 +537,42 @@ async function handleChart(req, res, url) {
   }
 }
 
+async function handleDeployGithub(req, res) {
+  if (!isLocalDeployRequest(req)) {
+    sendJson(res, 403, {
+      error: "Local deployment only",
+      message: "This action is only available from localhost."
+    });
+    return;
+  }
+
+  if (req.method !== "POST") {
+    sendJson(res, 405, {
+      error: "Method not allowed",
+      message: "Use POST for /api/deploy-github."
+    });
+    return;
+  }
+
+  try {
+    const rawBody = await readRequestBody(req);
+    const payload = rawBody ? JSON.parse(rawBody) : {};
+    const commitMessage = typeof payload.commitMessage === "string" ? payload.commitMessage.trim() : "";
+    const output = await runDeployGithub(commitMessage);
+    sendJson(res, 200, {
+      ok: true,
+      message: "GitHub push completed.",
+      output
+    });
+  } catch (error) {
+    sendJson(res, 500, {
+      error: "Deploy failed",
+      message: error.message,
+      fetchedAt: new Date().toISOString()
+    });
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
 
@@ -338,6 +587,21 @@ const server = http.createServer(async (req, res) => {
 
   if (url.pathname === "/api/quotes") {
     await handleQuotes(req, res, url);
+    return;
+  }
+
+  if (url.pathname === "/api/config") {
+    sendJson(res, 200, {
+      holdingsVersion: HOLDINGS_VERSION,
+      holdings: DEFAULT_HOLDINGS,
+      externalRanges: DEFAULT_EXTERNAL_RANGES,
+      symbols: [...new Set([...DEFAULT_SYMBOLS, ...DEFAULT_HOLDINGS.map((line) => String(line).split(",")[0].trim().toUpperCase())])]
+    });
+    return;
+  }
+
+  if (url.pathname === "/api/deploy-github") {
+    await handleDeployGithub(req, res);
     return;
   }
 

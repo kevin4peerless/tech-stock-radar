@@ -4,6 +4,7 @@ const DEFAULT_SYMBOLS = [
   "AAPL",
   "GOOGL",
   "META",
+  "NFLX",
   "AVGO",
   "AMD",
   "TSM",
@@ -23,7 +24,8 @@ const SCREENSHOT_HOLDINGS = [
   "ALAB, 175",
   "NVDA, 252, 10",
   "AMD, 90, 10",
-  "ISRG, 88, 441.409",
+  "ISRG, 168, 398.839238",
+  "NFLX, 166, 67",
   "FTNT, 146, 77.50",
   "GOOG, 40, 72.965",
   "TSLA, 30"
@@ -38,6 +40,8 @@ const CONFIRMED_COSTS = {
 const KNOWN_PROFIT_PROFILES = {
   ALAB: 100
 };
+
+const HOLDINGS_VERSION_STORAGE_KEY = "techStockRadarHoldingsVersion";
 
 const MODE_LABELS = {
   balanced: "均衡评分",
@@ -77,6 +81,8 @@ const els = {
   refreshRate: document.querySelector("#refreshRate"),
   focusMode: document.querySelector("#focusMode"),
   applySymbols: document.querySelector("#applySymbols"),
+  deployGithub: document.querySelector("#deployGithub"),
+  deployStatus: document.querySelector("#deployStatus"),
   refreshNow: document.querySelector("#refreshNow"),
   connectionState: document.querySelector("#connectionState"),
   marketClock: document.querySelector("#marketClock"),
@@ -125,8 +131,15 @@ function signedPct(value) {
   return `${sign}${fmtNumber(value, 2)}%`;
 }
 
+function activeYahooPrice(q) {
+  const marketState = String(q.marketState || "").toUpperCase();
+  if (marketState.includes("PRE")) return q.preMarketPrice ?? q.regularMarketPrice ?? q.postMarketPrice;
+  if (marketState.includes("POST")) return q.postMarketPrice ?? q.regularMarketPrice ?? q.preMarketPrice;
+  return q.regularMarketPrice ?? q.postMarketPrice ?? q.preMarketPrice;
+}
+
 function normalizeQuote(q) {
-  const price = q.regularMarketPrice ?? q.postMarketPrice ?? q.preMarketPrice;
+  const price = activeYahooPrice(q);
   const dayChangePct = q.regularMarketChangePercent ?? 0;
   const pe = q.forwardPE ?? q.trailingPE ?? null;
   const beta = q.beta ?? 1;
@@ -176,6 +189,50 @@ function scoreClass(score) {
 function setConnection(kind, text) {
   els.connectionState.className = `pill ${kind}`;
   els.connectionState.textContent = text;
+}
+
+function setDeployStatus(text, kind = "") {
+  if (!els.deployStatus) return;
+  els.deployStatus.textContent = text;
+  els.deployStatus.className = `note deploy-status${kind ? ` ${kind}` : ""}`;
+}
+
+async function deployGithub() {
+  if (!els.deployGithub) return;
+
+  const commitMessage = window.prompt(
+    "输入本次提交说明。直接点确定可使用默认说明。",
+    `chore: local deploy ${new Date().toLocaleString()}`
+  );
+
+  if (commitMessage === null) {
+    setDeployStatus("已取消推送。");
+    return;
+  }
+
+  els.deployGithub.disabled = true;
+  setDeployStatus("正在推送到 GitHub，请稍候...");
+
+  try {
+    const response = await fetch("/api/deploy-github", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({ commitMessage })
+    });
+    const payload = await response.json();
+
+    if (!response.ok) {
+      throw new Error(payload.message || payload.error || "推送失败");
+    }
+
+    setDeployStatus(payload.output || "已推送到 GitHub，Render 将自动部署。", "success");
+  } catch (error) {
+    setDeployStatus(error.message || "推送失败。", "error");
+  } finally {
+    els.deployGithub.disabled = false;
+  }
 }
 
 async function fetchQuotes() {
@@ -388,6 +445,7 @@ function rangeStatus(price, range) {
 function saveExternalRanges() {
   state.externalRanges = parseExternalRanges();
   localStorage.setItem("techStockRadarExternalRanges", els.externalRangesInput.value);
+  if (!localStorage.getItem(HOLDINGS_VERSION_STORAGE_KEY)) localStorage.setItem(HOLDINGS_VERSION_STORAGE_KEY, "local");
   renderHoldings();
 }
 
@@ -395,6 +453,7 @@ function saveHoldings() {
   els.holdingsInput.value = normalizeKnownHoldingCostsText(els.holdingsInput.value);
   state.holdings = parseHoldings();
   localStorage.setItem("techStockRadarHoldings", els.holdingsInput.value);
+  if (!localStorage.getItem(HOLDINGS_VERSION_STORAGE_KEY)) localStorage.setItem(HOLDINGS_VERSION_STORAGE_KEY, "local");
   state.symbols = [...new Set([...state.symbols, ...state.holdings.map((item) => item.symbol)])];
   els.symbolsInput.value = state.symbols.join(", ");
   fetchQuotes().catch((error) => {
@@ -1425,6 +1484,7 @@ els.refreshNow.addEventListener("click", () => {
 
 els.refreshRate.addEventListener("change", scheduleRefresh);
 els.focusMode.addEventListener("change", () => renderAll(new Date().toISOString()));
+els.deployGithub?.addEventListener("click", deployGithub);
 els.strategySymbol.addEventListener("change", () => {
   state.selectedSymbol = els.strategySymbol.value;
   renderStrategy();

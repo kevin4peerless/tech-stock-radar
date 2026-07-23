@@ -208,6 +208,17 @@ select {
   width: 100%;
 }
 
+.secondary {
+  background: #f7f9fb;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--text);
+  cursor: pointer;
+  font-weight: 750;
+  min-height: 42px;
+  width: 100%;
+}
+
 .primary.small {
   min-height: 36px;
   padding: 0 14px;
@@ -230,6 +241,23 @@ select {
 .note {
   line-height: 1.45;
   margin: 12px 0 0;
+}
+
+.local-deploy-box {
+  margin-top: 12px;
+}
+
+.deploy-status {
+  min-height: 36px;
+  white-space: pre-wrap;
+}
+
+.deploy-status.success {
+  color: var(--green);
+}
+
+.deploy-status.error {
+  color: var(--red);
 }
 
 .main {
